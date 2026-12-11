@@ -26,11 +26,6 @@
       "lib_type": "static"
     },
     {
-      "name": "ncurses",
-      "version": "6.2",
-      "lib_type": "static"
-    },
-    {
       "name": "data_structure",
       "version": "0.1.1",
       "lib_type": "header-only"
@@ -38,11 +33,6 @@
   ],
   "deps": {
     "libs": [
-      "ncurses++",
-      "form",
-      "menu",
-      "panel",
-      "ncurses",
       "basic",
       "pthread"
     ],

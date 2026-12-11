@@ -35,7 +35,8 @@ SRCS=(
     "$ROOT/src/socket.cc"
     "$ROOT/src/system.cc"
     "$ROOT/src/systeminfo.cc"
-    "$ROOT/src/terminal_window.cc"
+    # TerminalWindow 已注释，不再编译 terminal_window.cc
+    # "$ROOT/src/terminal_window.cc"
     "$ROOT/src/thread.cc"
     "$ROOT/src/time.cc"
 )

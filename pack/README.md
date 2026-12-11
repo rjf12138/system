@@ -7,12 +7,13 @@
 ./pack.sh -f     # 同名同版本已存在时强制覆盖（本地迭代用）
 ```
 
-先确保依赖包已经发布：
+先确保依赖包已经发布（system 已不依赖 ncurses，无需先打包 ncurses）：
 
 ```bash
 cd ../data_structure && ./pack/pack.sh
-cd ../system && ./pack/ncurses/pack.sh
 ```
+
+> `pack/ncurses/pack.sh` 仍可用于单独发布 ncurses 包，但与 system 构建无关。
 
 产物：
 
@@ -23,7 +24,7 @@ cd ../system && ./pack/ncurses/pack.sh
 
 ```text
 system/
-├── manifest.json            # link_libs=[system]，依赖 basic/data_structure/ncurses
+├── manifest.json            # link_libs=[system]，依赖 basic/data_structure
 ├── include/system.h         # 安装到 extern_inc/system/
 └── lib/
     ├── debug/libsystem.a    # -g -O0
@@ -31,7 +32,7 @@ system/
 ```
 
 `data_structure` 头文件不再随 system 包复制，而是通过 manifest 依赖自动安装；
-`ncurses` 也通过依赖自动安装，system 包内不重复携带。
+TerminalWindow 已注释，system 不再依赖 ncurses，包内也不携带 ncurses 库。
 
 ## 其它项目依赖 system
 
@@ -44,8 +45,7 @@ pm deps add system -p MyApp
 - `extern_inc/system/system.h`
 - `extern_inc/basic/*.h`
 - `extern_inc/data_structure/*.h`
-- `extern_inc/ncurses/*.h`
-- `lib/{debug,release}/libsystem.a`、`libbasic.a`、ncurses 系列库
+- `lib/{debug,release}/libsystem.a`、`libbasic.a`
 - `.pmconfig/config.json` 写入依赖和链接库
 
 代码中：

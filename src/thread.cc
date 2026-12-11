@@ -308,6 +308,11 @@ ThreadPool::add_task(Task &task)
     int ret = tasks_.push(task);
     task_mutex_.unlock();
 
+    // 立即唤醒空闲线程，避免任务要等到轮询周期（500ms）后才执行
+    if (ret > 0) {
+        this->wakeup_random_thread();
+    }
+
     return ret;
 }
 
@@ -330,6 +335,10 @@ ThreadPool::add_priority_task(Task &task)
 
     int ret = priority_tasks_.push(task);
     task_mutex_.unlock();
+
+    if (ret > 0) {
+        this->wakeup_random_thread();
+    }
 
     return ret;
 }
@@ -423,6 +432,9 @@ ThreadPool::set_threadpool_config(const ThreadPoolConfig &config)
         thread_pool_config_.threadpool_exit_action = config.threadpool_exit_action;
     }
     thread_mutex_.unlock();
+
+    // 配置生效后立即按需创建/回收线程，而不是等待 run_handler 的定时调整
+    this->ajust_threads_num();
 
     return 0;
 }

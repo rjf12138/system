@@ -132,83 +132,38 @@ target_include_directories(threadpool_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
 # Legacy dependencies
 target_link_libraries(system
-    ncurses++
-    form
-    menu
-    panel
-    ncurses
     basic
     pthread
 )
 target_link_libraries(directory_test
-    ncurses++
-    form
-    menu
-    panel
-    ncurses
     basic
     pthread
 )
 target_link_libraries(regression_test
-    ncurses++
-    form
-    menu
-    panel
-    ncurses
     basic
     pthread
 )
 target_link_libraries(dns
-    ncurses++
-    form
-    menu
-    panel
-    ncurses
     basic
     pthread
 )
 target_link_libraries(echo_client_test
-    ncurses++
-    form
-    menu
-    panel
-    ncurses
     basic
     pthread
 )
 target_link_libraries(echo_server_test
-    ncurses++
-    form
-    menu
-    panel
-    ncurses
     basic
     pthread
 )
 target_link_libraries(file_test
-    ncurses++
-    form
-    menu
-    panel
-    ncurses
     basic
     pthread
 )
 target_link_libraries(mutex_test
-    ncurses++
-    form
-    menu
-    panel
-    ncurses
     basic
     pthread
 )
 target_link_libraries(threadpool_test
-    ncurses++
-    form
-    menu
-    panel
-    ncurses
     basic
     pthread
 )

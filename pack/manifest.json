@@ -1,7 +1,7 @@
 {
   "name": "system",
   "version": "0.1.2",
-  "description": "C++ OS utility library: file/directory, thread pool, mutex, socket, time, terminal window",
+  "description": "C++ OS utility library: file/directory, thread pool, mutex, socket, time",
   "author": "ruanjian",
   "lib_type": "static",
   "link_libs": [
@@ -15,10 +15,6 @@
     {
       "name": "data_structure",
       "version": "0.1.1"
-    },
-    {
-      "name": "ncurses",
-      "version": "6.2"
     }
   ]
 }

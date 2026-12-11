@@ -1,5 +1,9 @@
 #include "system.h"
 
+// TerminalWindow 暂无调用方，注释掉以减少对 ncurses/form/menu/panel 的依赖。
+// 如需恢复，删除下面的 #if 0 / #endif 即可。
+#if 0
+
 #include <algorithm>
 #include <new>
 
@@ -465,3 +469,5 @@ TerminalWindow::print_in_middle(void *win, int starty, int startx, int width, co
 }
 
 }
+
+#endif

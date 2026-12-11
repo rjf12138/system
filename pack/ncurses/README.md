@@ -39,6 +39,6 @@ pm deps add ncurses -p MyApp
 #include <ncurses/ncurses.h>
 ```
 
-system 项目已经声明 `ncurses@6.2` 依赖，安装 system 时会自动安装 ncurses。
+system 项目已不再声明 `ncurses@6.2` 依赖（TerminalWindow 已注释）；如使用 ncurses 请自行在项目中添加该依赖。
 
 > 包内不包含 terminfo，运行时使用系统自身的 terminfo 数据库。

@@ -91,6 +91,10 @@ private:
     mtime_t time_;
 };
 
+// TerminalWindow 暂无调用方，注释掉以减少对 ncurses/form/menu/panel 的依赖。
+// 如需恢复，删除下面的 #if 0 / #endif 即可。
+#if 0
+
 /////////////////////////////// 终端界面 ///////////////////////////////////////////
 #define PrintChars  "~`!@#$%^&*()_-+={}[]\\|:;\"',<.>/? *-+"
 #define ProjWin_RetEmpty    ""
@@ -117,6 +121,8 @@ public:
 private:
     void print_in_middle(void *win, int starty, int startx, int width, const char *string, uint32_t color);
 };
+#endif
+
 /////////////////////////////// 获取系统信息 ////////////////////////////////////////
 class SystemInfo {
 public:

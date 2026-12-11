@@ -286,7 +286,7 @@ SocketTCP::listen(void)
         return -1;
     }
 
-    ret = ::listen(socket_, 5);
+    ret = ::listen(socket_, SOMAXCONN);
     if (ret < 0) {
         LOG_ERROR("listen: %s", strerror(errno));
         this->close();
@@ -360,14 +360,8 @@ SocketTCP::recv(ByteBuffer &buff, int flags)
                 continue;
             }
             if (errno == EWOULDBLOCK || errno == EAGAIN) {
-                struct pollfd pfd;
-                pfd.fd = socket_;
-                pfd.events = POLLIN;
-                pfd.revents = 0;
-                int poll_ret = ::poll(&pfd, 1, 1000);
-                if (poll_ret > 0) {
-                    continue;
-                }
+                // 非阻塞 socket 已经读到没有数据：立即返回，交给 reactor 等待下一次
+                // EPOLLIN 事件。绝对不能在这里 poll 等待，否则会阻塞整个事件线程。
                 break;
             }
             LOG_ERROR("recv: %s", strerror(errno));
@@ -378,8 +372,13 @@ SocketTCP::recv(ByteBuffer &buff, int flags)
             break; // 对端关闭
         }
 
-        buff.write_bytes(buffer, static_cast<size_t>(ret));
+        ssize_t written = buff.write_bytes(buffer, static_cast<size_t>(ret));
         recv_size += ret;
+        if (written != ret) {
+            LOG_ERROR("ByteBuffer is full, close connection.");
+            this->close();
+            break;
+        }
 
         // 阻塞 socket 一次 recv 后返回，避免在调用方未预期时一直等待
         if (nonblocking == false) {
@@ -420,14 +419,8 @@ SocketTCP::send(ByteBuffer &buff, int flags)
                 continue;
             }
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                struct pollfd pfd;
-                pfd.fd = socket_;
-                pfd.events = POLLOUT;
-                pfd.revents = 0;
-                int poll_ret = ::poll(&pfd, 1, 1000);
-                if (poll_ret > 0) {
-                    continue;
-                }
+                // 内核发送缓冲区已满：立即返回已经发送的字节数，剩余数据由调用方
+                // 通过 EPOLLOUT 事件继续发送。不能 poll 等待，否则阻塞事件线程。
                 break;
             }
             LOG_ERROR("send: %s", strerror(errno));
