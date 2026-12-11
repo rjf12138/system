@@ -17,8 +17,8 @@ cd ../data_structure && ./pack/pack.sh
 
 产物：
 
-- `~/.project_manager/repo/system-0.1.2.pm`
-- `~/.project_manager/repo/system-0.1.2.pm.sha256`
+- `~/.project_manager/repo/system-0.1.3.pm`
+- `~/.project_manager/repo/system-0.1.3.pm.sha256`
 
 包内结构：
 

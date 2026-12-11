@@ -19,7 +19,7 @@ set -e
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PKG_NAME="system"
-PKG_VERSION="0.1.2"
+PKG_VERSION="0.1.3"
 WORK_DIR="$ROOT/pack/build"
 PKG_DIR="$WORK_DIR/$PKG_NAME"
 
@@ -50,6 +50,8 @@ build_lib() {
     local mode="$1"
     local flags="$2"
     local obj_dir="$WORK_DIR/obj_$mode"
+    # 每次全量重编译，避免已移除源文件的旧 .o 混入静态库
+    rm -rf "$obj_dir"
     mkdir -p "$obj_dir"
 
     echo "==> 编译 $mode 静态库 (flags: $flags)"
