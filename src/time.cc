@@ -1,6 +1,55 @@
 #include "system.h"
 
+#ifdef __RJF_WINDOWS__
+#include <windows.h>
+#include <chrono>
+#include <iomanip>
+#include <locale>
+#include <sstream>
+#endif
+
 namespace os {
+
+namespace {
+// localtime 的跨平台封装
+bool local_time(time_t t, struct tm &out)
+{
+#ifdef __RJF_WINDOWS__
+    return localtime_s(&out, &t) == 0;
+#else
+    return localtime_r(&t, &out) != nullptr;
+#endif
+}
+
+// 解析时间字符串，并返回已消费的字符数
+bool parse_time(const std::string &text, const char *fmt, struct tm &out, size_t &consumed)
+{
+#ifdef __RJF_WINDOWS__
+    // 追加一个哨兵字符，避免恰好耗尽输入时 get_time 置 failbit
+    const std::string input_with_sentinel = text + '\x01';
+    std::istringstream stream(input_with_sentinel);
+    stream.imbue(std::locale::classic());
+    stream >> std::get_time(&out, fmt);
+    if (stream.fail()) {
+        return false;
+    }
+    std::streampos pos = stream.tellg();
+    consumed = (pos == std::streampos(-1)) ? text.size() : static_cast<size_t>(pos);
+    if (consumed > text.size()) {
+        consumed = text.size();
+    }
+    return true;
+#else
+    char *ptr = strptime(text.c_str(), fmt, &out);
+    if (ptr == nullptr) {
+        return false;
+    }
+    consumed = static_cast<size_t>(ptr - text.c_str());
+    return true;
+#endif
+}
+} // namespace
+
 Time::Time(void)
 : time_(now())
 {
@@ -20,12 +69,18 @@ Time::set_time(mtime_t tm)
 mtime_t 
 Time::now(void)
 {
+#ifdef __RJF_WINDOWS__
+    // 获取当前时间：毫秒级
+    auto now = std::chrono::system_clock::now().time_since_epoch();
+    return static_cast<mtime_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
+#else
     // 获取当前时间：毫秒级
     struct timeval struct_time_mill;
     gettimeofday(&struct_time_mill,NULL);
     
     mtime_t curr_time = struct_time_mill.tv_sec * 1000 + struct_time_mill.tv_usec / 1000;
     return curr_time;
+#endif
 }
 
 stime_t 
@@ -61,6 +116,10 @@ void Time::sub(const stime_t &t)
 int
 Time::sleep(uint32_t mills)
 {
+#ifdef __RJF_WINDOWS__
+    ::Sleep(mills);
+    return 0;
+#else
     struct timespec req, rem;
     req.tv_sec = mills / 1000;
     req.tv_nsec = (mills % 1000) * 1000 * 1000;
@@ -73,6 +132,7 @@ Time::sleep(uint32_t mills)
         }
     }
     return 0;
+#endif
 }
 
 mtime_t 
@@ -84,10 +144,11 @@ Time::convert_to(const std::string &ti, bool mills_enable, const char *fmt)
 
     struct tm struct_time;
     memset(&struct_time, 0, sizeof(struct_time));
-    char *ptr = strptime(ti.c_str(), fmt, &struct_time);
-    if (ptr == nullptr) {
+    size_t consumed = 0;
+    if (!parse_time(ti, fmt, struct_time, consumed)) {
         return 0;
     }
+    const char *ptr = ti.c_str() + consumed;
 
     time_t sec_time = mktime(&struct_time);
     if (sec_time == -1) {
@@ -127,7 +188,7 @@ Time::convert_to(const mtime_t &ti, bool mills_enable, const char *fmt)
     // localtime 使用静态缓冲区，多线程下不安全；使用 localtime_r
     struct tm struc_time;
     memset(&struc_time, 0, sizeof(struc_time));
-    if (localtime_r(&curr_time_sec, &struc_time) == nullptr) {
+    if (!local_time(curr_time_sec, struc_time)) {
         LOG_GLOBAL_ERROR("localtime_r failed");
         return "";
     }
@@ -156,7 +217,7 @@ Time::convert_to(const time_t &ti)
     time_t time_value = ti;
     struct tm struc_time;
     memset(&struc_time, 0, sizeof(struc_time));
-    if (localtime_r(&time_value, &struc_time) == nullptr) {
+    if (!local_time(time_value, struc_time)) {
         return sti;
     }
 

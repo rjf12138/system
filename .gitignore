@@ -4,3 +4,7 @@ pack/build/
 
 # directory_test 运行时在当前目录生成的测试数据
 /test/
+
+# 多平台依赖库（本地构建/安装产物，不入库）
+lib/linux-amd64/
+lib/windows-amd64/

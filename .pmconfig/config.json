@@ -34,7 +34,8 @@
   "deps": {
     "libs": [
       "basic",
-      "pthread"
+      "pthread",
+      "$\u003c$\u003cBOOL:${WIN32}\u003e:ws2_32\u003e"
     ],
     "lib_dirs": [],
     "inc_dirs": [],
@@ -115,5 +116,10 @@
         "main/threadpool_test.cc"
       ]
     }
+  ],
+  "target_platform": "linux-amd64",
+  "platforms": [
+    "linux-amd64",
+    "windows-amd64"
   ]
 }

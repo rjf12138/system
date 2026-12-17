@@ -1,22 +1,128 @@
 #include "system.h"
 
 #include <algorithm>
-#include <poll.h>
+#include <string>
+
+#ifdef __RJF_WINDOWS__
+#include <windows.h>
+#endif
 
 namespace os {
+
+namespace {
+#ifdef __RJF_WINDOWS__
+void ensure_winsock(void)
+{
+    // C++11 的局部静态初始化是线程安全的，避免依赖 std::once_flag
+    static const bool initialized = []() {
+        WSADATA wsa_data;
+        int ret = ::WSAStartup(MAKEWORD(2, 2), &wsa_data);
+        if (ret != 0) {
+            LOG_GLOBAL_ERROR("WSAStartup failed: %d", ret);
+            return false;
+        }
+        return true;
+    }();
+    (void)initialized;
+}
+#endif
+
+int last_socket_error(void)
+{
+#ifdef __RJF_WINDOWS__
+    return ::WSAGetLastError();
+#else
+    return errno;
+#endif
+}
+
+std::string socket_error_text(int code)
+{
+#ifdef __RJF_WINDOWS__
+    char buffer[256] = {0};
+    DWORD len = ::FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                                 nullptr, static_cast<DWORD>(code), 0,
+                                 buffer, sizeof(buffer) - 1, nullptr);
+    if (len > 0) {
+        while (len > 0 && (buffer[len - 1] == '\r' || buffer[len - 1] == '\n')) {
+            buffer[--len] = '\0';
+        }
+        return std::string(buffer, len);
+    }
+    return std::to_string(code);
+#else
+    return strerror(code);
+#endif
+}
+
+bool socket_interrupted(int code)
+{
+#ifdef __RJF_WINDOWS__
+    return code == WSAEINTR;
+#else
+    return code == EINTR;
+#endif
+}
+
+bool socket_would_block(int code)
+{
+#ifdef __RJF_WINDOWS__
+    return code == WSAEWOULDBLOCK || code == WSAEINPROGRESS;
+#else
+    return code == EAGAIN || code == EWOULDBLOCK;
+#endif
+}
+
+bool socket_invalid(socket_handle_t handle)
+{
+#ifdef __RJF_WINDOWS__
+    return handle == static_cast<socket_handle_t>(INVALID_SOCKET);
+#else
+    return handle < 0;
+#endif
+}
+
+#ifdef __RJF_WINDOWS__
+typedef SOCKET native_socket_t;
+#else
+typedef int native_socket_t;
+#endif
+
+native_socket_t native_socket(socket_handle_t handle)
+{
+    return static_cast<native_socket_t>(handle);
+}
+
+int close_native_socket(socket_handle_t handle)
+{
+#ifdef __RJF_WINDOWS__
+    return ::closesocket(native_socket(handle));
+#else
+    return ::close(native_socket(handle));
+#endif
+}
+} // namespace
+
 SocketTCP::SocketTCP(void)
 : is_enable_(false),
-socket_(-1),
+nonblocking_(false),
+socket_(static_cast<socket_handle_t>(-1)),
 port_(0)
 {
-
+#ifdef __RJF_WINDOWS__
+    ensure_winsock();
+#endif
 }
 
 SocketTCP::SocketTCP(std::string ip, uint16_t port)
 : is_enable_(false),
-socket_(-1),
+nonblocking_(false),
+socket_(static_cast<socket_handle_t>(-1)),
 port_(0)
 {
+#ifdef __RJF_WINDOWS__
+    ensure_winsock();
+#endif
     this->create_socket(ip, port);
 }
 
@@ -32,11 +138,12 @@ SocketTCP::close(void)
         return 0;
     }
 
-    int fd = socket_;
-    socket_ = -1;
+    socket_handle_t fd = socket_;
+    socket_ = static_cast<socket_handle_t>(-1);
     is_enable_ = false;
-    if (::close(fd) < 0) {
-        LOG_ERROR("close failed: %s", strerror(errno));
+    nonblocking_ = false;
+    if (close_native_socket(fd) < 0) {
+        LOG_ERROR("close failed: %s", socket_error_text(last_socket_error()).c_str());
         return -1;
     }
 
@@ -50,8 +157,8 @@ SocketTCP::shutdown(int how)
         return 0;
     }
 
-    if (::shutdown(socket_, how) < 0) {
-        LOG_ERROR("shutdown failed: %s", strerror(errno));
+    if (::shutdown(native_socket(socket_), how) < 0) {
+        LOG_ERROR("shutdown failed: %s", socket_error_text(last_socket_error()).c_str());
         return -1;
     }
 
@@ -66,18 +173,27 @@ SocketTCP::setnonblocking(void)
         return -1;
     }
     
-    int old_option = ::fcntl(socket_, F_GETFL);
+#ifdef __RJF_WINDOWS__
+    u_long mode = 1;
+    if (::ioctlsocket(native_socket(socket_), FIONBIO, &mode) != 0) {
+        LOG_ERROR("ioctlsocket(FIONBIO): %s", socket_error_text(last_socket_error()).c_str());
+        return -1;
+    }
+#else
+    int old_option = ::fcntl(native_socket(socket_), F_GETFL);
     if (old_option < 0) {
         LOG_ERROR("fcntl(F_GETFL): %s", strerror(errno));
         return -1;
     }
     int new_option = old_option | O_NONBLOCK;
-    int ret = ::fcntl(socket_, F_SETFL, new_option);
+    int ret = ::fcntl(native_socket(socket_), F_SETFL, new_option);
     if (ret < 0) {
         LOG_ERROR("fcntl: %s", strerror(errno));
         return -1;
     }
+#endif
 
+    nonblocking_ = true;
     return 0;
 }
 
@@ -90,21 +206,22 @@ SocketTCP::set_reuse_addr(void)
     }
 
     int enable = 1;
-    int ret = ::setsockopt(socket_,SOL_SOCKET,SO_REUSEADDR, &enable, sizeof(int));
+    int ret = ::setsockopt(native_socket(socket_),SOL_SOCKET,SO_REUSEADDR,
+                           reinterpret_cast<const char*>(&enable), sizeof(int));
     if (ret < 0) {
-        LOG_ERROR("setsockopt: %s", strerror(errno));
+        LOG_ERROR("setsockopt: %s", socket_error_text(last_socket_error()).c_str());
         return -1;
     }
 
     return 0;
 }
 
-int 
+socket_handle_t
 SocketTCP::get_socket(void)
 {
     if (is_enable_ == false) {
         LOG_WARN("Please create socket first.");
-        return -1;
+        return static_cast<socket_handle_t>(-1);
     }
     
     return socket_;
@@ -182,7 +299,7 @@ SocketTCP::get_addr_by_hostname(std::string hostname, std::string &addr)
         const char *ip = ::inet_ntop(AF_INET, &reinterpret_cast<struct sockaddr_in*>(aip->ai_addr)->sin_addr,
                                      abuf, sizeof(abuf));
         if (ip == nullptr) {
-            LOG_ERROR("inet_ntop: %s", strerror(errno));
+            LOG_ERROR("inet_ntop: %s", socket_error_text(last_socket_error()).c_str());
             continue;
         }
         addr = ip;
@@ -198,20 +315,20 @@ SocketTCP::get_addr_by_hostname(std::string hostname, std::string &addr)
 }
 
 int 
-SocketTCP::set_socket(int clisock, struct sockaddr_in *cliaddr, socklen_t *addrlen)
+SocketTCP::set_socket(socket_handle_t clisock, struct sockaddr_in *cliaddr, socklen_t *addrlen)
 {
     if (is_enable_ == true) {
         LOG_WARN("set_socket failed, there's already opened a socket.");
         return -1;
     }
-    if (clisock < 0 || cliaddr == nullptr || addrlen == nullptr) {
+    if (socket_invalid(clisock) || cliaddr == nullptr || addrlen == nullptr) {
         return -1;
     }
 
     char buf[INET_ADDRSTRLEN] = {0};
     const char *ret = ::inet_ntop(AF_INET, &cliaddr->sin_addr, buf, sizeof(buf));
     if (ret == nullptr) {
-        LOG_ERROR("inet_ntop: %s", strerror(errno));
+        LOG_ERROR("inet_ntop: %s", socket_error_text(last_socket_error()).c_str());
         return -1;
     }
 
@@ -219,6 +336,7 @@ SocketTCP::set_socket(int clisock, struct sockaddr_in *cliaddr, socklen_t *addrl
     port_ = ::ntohs(cliaddr->sin_port);
     addr_ = *cliaddr;
     socket_ = clisock;
+    nonblocking_ = false;
     is_enable_ = true;
 
     return 0;
@@ -250,7 +368,7 @@ SocketTCP::create_socket(std::string ip, uint16_t port)
         LOG_WARN("Incorrect format of IP address: %s", ip_.c_str());
         return -1;
     } else if (ret < 0) {
-        LOG_ERROR("inet_pton: %s", strerror(errno));
+        LOG_ERROR("inet_pton: %s", socket_error_text(last_socket_error()).c_str());
         return -1;
     }
 
@@ -259,12 +377,13 @@ SocketTCP::create_socket(std::string ip, uint16_t port)
     addr_.sin_port = ::htons(port_);
 
     // 创建套接字
-    socket_ = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (socket_ < 0) {
-        LOG_ERROR("socket: %s", strerror(errno));
+    socket_ = static_cast<socket_handle_t>(::socket(AF_INET, SOCK_STREAM, 0));
+    if (socket_invalid(socket_)) {
+        LOG_ERROR("socket: %s", socket_error_text(last_socket_error()).c_str());
         return -1;
     }
 
+    nonblocking_ = false;
     is_enable_ = true;
 
     return 0;
@@ -279,16 +398,16 @@ SocketTCP::listen(void)
         return -1;
     }
 
-    int ret = ::bind(socket_, reinterpret_cast<sockaddr*>(&addr_), sizeof(addr_));
+    int ret = ::bind(native_socket(socket_), reinterpret_cast<sockaddr*>(&addr_), sizeof(addr_));
     if (ret < 0) {
-        LOG_ERROR("bind: %s", strerror(errno));
+        LOG_ERROR("bind: %s", socket_error_text(last_socket_error()).c_str());
         this->close();
         return -1;
     }
 
-    ret = ::listen(socket_, SOMAXCONN);
+    ret = ::listen(native_socket(socket_), SOMAXCONN);
     if (ret < 0) {
-        LOG_ERROR("listen: %s", strerror(errno));
+        LOG_ERROR("listen: %s", socket_error_text(last_socket_error()).c_str());
         this->close();
         return -1;
     }
@@ -303,9 +422,10 @@ int SocketTCP::connect(void)
         return -1;
     }
 
-    int ret = ::connect(socket_, reinterpret_cast<sockaddr*>(&addr_), sizeof(addr_));
+    int ret = ::connect(native_socket(socket_), reinterpret_cast<sockaddr*>(&addr_), sizeof(addr_));
     if (ret < 0) {
-        LOG_ERROR("connect: %s. socket: %d", strerror(errno), socket_);
+        LOG_ERROR("connect: %s. socket: %lld", socket_error_text(last_socket_error()).c_str(),
+                  static_cast<long long>(socket_));
         this->close();
         return -1;
     }
@@ -313,24 +433,26 @@ int SocketTCP::connect(void)
     return 0;
 }
 
-int SocketTCP::accept(int &clisock, struct sockaddr *cliaddr, socklen_t *addrlen)
+int SocketTCP::accept(socket_handle_t &clisock, struct sockaddr *cliaddr, socklen_t *addrlen)
 {
     if (is_enable_ == false) {
         LOG_WARN("Please create socket first.");
         return -1;
     }
 
-    int ret = -1;
+    socket_handle_t ret = static_cast<socket_handle_t>(-1);
+    int err = 0;
     do {
-        ret = ::accept(socket_, cliaddr, addrlen);
-    } while (ret < 0 && errno == EINTR);
+        ret = static_cast<socket_handle_t>(::accept(native_socket(socket_), cliaddr, addrlen));
+        err = last_socket_error();
+    } while (socket_invalid(ret) && socket_interrupted(err));
 
-    if (ret < 0) {
+    if (socket_invalid(ret)) {
         // 监听 socket 不应因为一次临时错误被关闭，交给调用方决定是否退出
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        if (socket_would_block(err)) {
             LOG_WARN("accept would block");
         } else {
-            LOG_ERROR("accept: %s", strerror(errno));
+            LOG_ERROR("accept: %s", socket_error_text(err).c_str());
         }
         return -1;
     }
@@ -347,24 +469,24 @@ SocketTCP::recv(ByteBuffer &buff, int flags)
         return -1;
     }
 
-    int old_flags = ::fcntl(socket_, F_GETFL);
-    bool nonblocking = (old_flags != -1 && (old_flags & O_NONBLOCK) != 0);
+    bool nonblocking = nonblocking_;
 
     const int buffer_size = 2048;
     char buffer[buffer_size] = {0};
     ssize_t recv_size = 0;
     while (true) {
-        ssize_t ret = ::recv(socket_, buffer, sizeof(buffer), flags);
+        ssize_t ret = static_cast<ssize_t>(::recv(native_socket(socket_), buffer, sizeof(buffer), flags));
         if (ret < 0) {
-            if (errno == EINTR) {
+            int err = last_socket_error();
+            if (socket_interrupted(err)) {
                 continue;
             }
-            if (errno == EWOULDBLOCK || errno == EAGAIN) {
+            if (socket_would_block(err)) {
                 // 非阻塞 socket 已经读到没有数据：立即返回，交给 reactor 等待下一次
                 // EPOLLIN 事件。绝对不能在这里 poll 等待，否则会阻塞整个事件线程。
                 break;
             }
-            LOG_ERROR("recv: %s", strerror(errno));
+            LOG_ERROR("recv: %s", socket_error_text(err).c_str());
             this->close();
             break;
         }
@@ -413,17 +535,18 @@ SocketTCP::send(ByteBuffer &buff, int flags)
             break;
         }
 
-        ssize_t ret = ::send(socket_, buff.get_read_buffer_ptr(), chunk, send_flags);
+        ssize_t ret = static_cast<ssize_t>(::send(native_socket(socket_), buff.get_read_buffer_ptr(), chunk, send_flags));
         if (ret < 0) {
-            if (errno == EINTR) {
+            int err = last_socket_error();
+            if (socket_interrupted(err)) {
                 continue;
             }
-            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            if (socket_would_block(err)) {
                 // 内核发送缓冲区已满：立即返回已经发送的字节数，剩余数据由调用方
                 // 通过 EPOLLOUT 事件继续发送。不能 poll 等待，否则阻塞事件线程。
                 break;
             }
-            LOG_ERROR("send: %s", strerror(errno));
+            LOG_ERROR("send: %s", socket_error_text(err).c_str());
             break;
         }
         if (ret == 0) {

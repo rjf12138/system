@@ -14,8 +14,10 @@ bool server_exit = false;
 bool print_exit = false;
 
 // 打断阻塞的accept函数
+#ifndef __RJF_WINDOWS__
 static jmp_buf jmpbuf; 
 void accept_exit(int sig);
+#endif
 
 // 通知退出程序
 void sig_int(int sig);
@@ -27,10 +29,12 @@ int main(void)
         return 0;
     }
 
+#ifndef __RJF_WINDOWS__
     if (signal(SIGIO, accept_exit) == SIG_ERR) {
         LOG_GLOBAL_DEBUG("signal error!");
         return 0;
     }
+#endif
 
     ByteBuffer buff;
     string str;
@@ -42,13 +46,15 @@ int main(void)
     echo_server.set_reuse_addr();
     echo_server.listen();
 
-    int cli_socket;
+    socket_handle_t cli_socket;
     struct sockaddr_in cliaddr;
     socklen_t size = sizeof(cliaddr);
 
+#ifndef __RJF_WINDOWS__
     if (setjmp(jmpbuf)) {
         pool.stop_handler();
     } 
+#endif
 
     Task task;
     task.exit_arg = &server_exit;
@@ -81,15 +87,21 @@ int main(void)
 
 void sig_int(int sig)
 {
+    (void)sig;
     LOG_GLOBAL_DEBUG("Exit server!");
     server_exit = true;
+#ifndef __RJF_WINDOWS__
     kill(getpid(), SIGIO);
+#endif
 }
 
+#ifndef __RJF_WINDOWS__
 void accept_exit(int sig)
 {
+    (void)sig;
     longjmp(jmpbuf, 1);
 }
+#endif
 
 void *echo_handler(void *arg)
 {

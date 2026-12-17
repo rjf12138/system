@@ -25,7 +25,7 @@ Mutex::Mutex(bool is_show_lock_info)
         return;
     }
 
-#ifdef __RJF_LINUX__
+#ifdef __RJF_HAS_PTHREAD__
     int ret = ::pthread_mutex_init(mutex_ptr_, NULL);
     if (ret != 0) {
         errno_ = ret;
@@ -41,7 +41,7 @@ Mutex::~Mutex(void)
     if (mutex_ptr_ == nullptr) {
         return;
     }
-#ifdef __RJF_LINUX__
+#ifdef __RJF_HAS_PTHREAD__
     int ret = ::pthread_mutex_destroy(mutex_ptr_);
     if (ret != 0) {
         LOG_ERROR("pthread_mutex_destroy(): %s", strerror(ret));
@@ -62,7 +62,7 @@ Mutex::lock(const std::string& func_pos, int pos)
         LOG_INFO("file pos: %s:%d, lock status: %s, lock_id: %llu", func_pos.c_str() + func_pos.find_last_of('/') + 1, pos, is_locked_ ? "waiting unlock" : "locking", (unsigned long long)lock_id_);
     }
 
-#ifdef __RJF_LINUX__
+#ifdef __RJF_HAS_PTHREAD__
     int ret = ::pthread_mutex_lock(mutex_ptr_);
     if (ret != 0) {
         errno_ = ret;
@@ -91,7 +91,7 @@ Mutex::trylock(const std::string& func_pos, int pos)
         LOG_INFO("file pos: %s:%d, lock status: %s, lock_id: %llu", func_pos.c_str() + func_pos.find_last_of('/') + 1, pos, is_locked_ ? "waiting unlock" : "locking", (unsigned long long)lock_id_);
     }
 
-#ifdef __RJF_LINUX__
+#ifdef __RJF_HAS_PTHREAD__
     int ret = ::pthread_mutex_trylock(mutex_ptr_);
     if (ret != 0) {
         errno_ = ret;
@@ -119,7 +119,7 @@ Mutex::unlock(const std::string& func_pos, int pos)
         LOG_INFO("file pos: %s:%d, lock status: %s, lock_id: %llu", func_pos.c_str() + func_pos.find_last_of('/') + 1, pos, is_locked_ ? "unlocking" : "not locked", (unsigned long long)lock_id_);
     }
 
-#ifdef __RJF_LINUX__
+#ifdef __RJF_HAS_PTHREAD__
     int ret = ::pthread_mutex_unlock(mutex_ptr_);
     if (ret != 0) {
         errno_ = ret;

@@ -26,14 +26,16 @@ Thread::~Thread(void)
             LOG_WARN("Thread destroyed without join(), waiting for thread exit");
             this->join();
         }
+#ifdef __RJF_HAS_PTHREAD__
         pthread_attr_destroy(&attr_);
+#endif
     }
 }
 
 int
 Thread::join(void)
 {
-#ifdef __RJF_LINUX__
+#ifdef __RJF_HAS_PTHREAD__
     if (is_init_ == false || is_joined_ == true) {
         return 0;
     }
@@ -70,7 +72,7 @@ Thread::init(void)
     }
 
     this->start_handler();
-#ifdef __RJF_LINUX__
+#ifdef __RJF_HAS_PTHREAD__
     if (pthread_attr_init(&attr_) != 0) {
         LOG_ERROR("pthread_attr_init failed");
         return -1;
@@ -93,7 +95,7 @@ Thread::init(void)
 thread_id_t 
 Thread::current_thread_id(void)
 {
-#ifdef __RJF_LINUX__
+#ifdef __RJF_HAS_PTHREAD__
     return pthread_self();
 #endif
 }
@@ -109,7 +111,7 @@ start_idle_life_(time(NULL)),
 state_(WorkThread_WAITING),
 thread_pool_(thread_pool)
 {
-#ifdef __RJF_LINUX__
+#ifdef __RJF_HAS_PTHREAD__
     pthread_cond_init(&thread_cond_, NULL);
 #endif
 }
@@ -118,7 +120,7 @@ WorkThread::~WorkThread(void)
 {
     this->stop_handler();
     this->join();
-#ifdef __RJF_LINUX__
+#ifdef __RJF_HAS_PTHREAD__
     pthread_cond_destroy(&thread_cond_);
 #endif
 }
@@ -126,7 +128,7 @@ WorkThread::~WorkThread(void)
 void 
 WorkThread::thread_cond_wait(void)
 {
-#ifdef __RJF_LINUX__
+#ifdef __RJF_HAS_PTHREAD__
     pthread_cond_wait(&thread_cond_, mutex_.get_mutex());
 #endif
 }
@@ -134,7 +136,7 @@ WorkThread::thread_cond_wait(void)
 void 
 WorkThread::thread_cond_signal(void)
 {
-#ifdef __RJF_LINUX__
+#ifdef __RJF_HAS_PTHREAD__
     pthread_cond_signal(&thread_cond_);
 #endif
 }

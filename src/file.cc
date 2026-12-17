@@ -4,6 +4,8 @@
 #include <cstdarg>
 #include <vector>
 
+#include "platform.h"
+
 namespace os {
 
 File::File(void) 
@@ -35,6 +37,10 @@ File::open(const std::string file_path, int flag, int file_right)
     }
 
     int open_flag = flag;
+#ifdef __RJF_WINDOWS__
+    // Windows CRT 默认文本模式会转换换行符，文件层统一使用二进制模式
+    open_flag |= O_BINARY;
+#endif
     // 检查文件是否存在（保留原有语义：不存在时创建）
     if (::access(file_path.c_str(), F_OK) == -1) {
         open_flag |= O_CREAT;
@@ -436,7 +442,7 @@ File::copy(File &file)
         total_size += write_size;
     }
 
-    if (fchmod(fd_, file.file_info_.st_mode) != 0) {
+    if (platform::fchmod(fd_, file.file_info_.st_mode) != 0) {
         LOG_ERROR("copy: fchmod: %s", strerror(errno));
         return -1;
     }

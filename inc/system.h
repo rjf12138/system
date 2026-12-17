@@ -1,9 +1,11 @@
 #ifndef __SYSTEM_UTILS__
 #define __SYSTEM_UTILS__
 
-#include <atomic>
-
 #include "basic/basic_head.h"
+
+#include <atomic>
+#include <cstdint>
+
 #include "basic/logger.h"
 #include "basic/byte_buffer.h"
 #include "data_structure/queue.h"
@@ -146,7 +148,7 @@ public:
     virtual int unlock(const std::string& func_pos = __FILE__, int pos = __LINE__);
     virtual int get_errno(void) { return errno_;}
 
-#ifdef __RJF_LINUX__
+#ifdef __RJF_HAS_PTHREAD__
     pthread_mutex_t* get_mutex(void) {return mutex_ptr_;}
 #endif
 
@@ -159,7 +161,7 @@ private:
     bool is_show_lock_info_;
     bool is_locked_;
     mtime_t lock_id_;
-#ifdef __RJF_LINUX__
+#ifdef __RJF_HAS_PTHREAD__
     pthread_mutex_t *mutex_ptr_;
 #endif
 };
@@ -177,40 +179,49 @@ public:
 
     static bool compare_and_swap(T *reg, T old_value, const T &new_value)
     {
-    #ifdef __RJF_LINUX__
-        T ret = 0;
-        __asm__ volatile ("lock; cmpxchg %2, %3"
-                            : "=a" (ret), "=m" (*reg)
-                            : "r" (new_value), "m" (*reg), "0" (old_value)
-                            : "cc");
-        return old_value == ret;
-    #elif __RJF_WINDOWS__
+    #if defined(__GNUC__) || defined(__clang__)
+        return __sync_bool_compare_and_swap(reg, old_value, new_value);
+    #elif defined(_MSC_VER)
+        // TODO: MSVC 分支后续用 _InterlockedCompareExchange 实现
+        (void)reg;
+        (void)old_value;
+        (void)new_value;
+        return false;
+    #else
+        (void)reg;
+        (void)old_value;
+        (void)new_value;
+        return false;
     #endif
     }
     
     static uint32_t fetch_and_add(volatile uint32_t *val, uint32_t incr)
     {
-    #ifdef __RJF_LINUX__
-        unsigned int result = 0;
-        __asm__ volatile ("lock; xadd %0, %1"
-            : "=r" (result), "=m" (*val)
-            : "0" (incr), "m" (*val)
-            : "memory");
-        return result;
-    #elif __RJF_WINDOWS__
+    #if defined(__GNUC__) || defined(__clang__)
+        return __sync_fetch_and_add(val, incr);
+    #elif defined(_MSC_VER)
+        (void)val;
+        (void)incr;
+        return 0;
+    #else
+        (void)val;
+        (void)incr;
+        return 0;
     #endif
     }
 
     static unsigned int fetch_and_sub(volatile unsigned int* p, unsigned int decr)
     {
-    #ifdef __RJF_LINUX__
-        unsigned int result;
-        __asm__ __volatile__ ("lock; xadd %0, %1"
-                :"=r"(result), "=m"(*p)
-                :"0"(-decr), "m"(*p)
-                :"memory");
-        return result;
-    #elif __RJF_WINDOWS__
+    #if defined(__GNUC__) || defined(__clang__)
+        return __sync_fetch_and_sub(p, decr);
+    #elif defined(_MSC_VER)
+        (void)p;
+        (void)decr;
+        return 0;
+    #else
+        (void)p;
+        (void)decr;
+        return 0;
     #endif
     }
 private:
@@ -218,7 +229,7 @@ private:
 
 /////////////////////////////// 线程、线程池 ///////////////////////////////////////////
 // 线程回调函数
-#ifdef __RJF_LINUX__
+#ifdef __RJF_HAS_PTHREAD__
     typedef void *(*thread_callback)(void*);
     typedef pthread_t thread_id_t;
 #endif
@@ -259,7 +270,7 @@ private:
 private:
     bool is_init_;
     bool is_joined_;
-#ifdef __RJF_LINUX__
+#ifdef __RJF_HAS_PTHREAD__
     pthread_attr_t attr_;
     thread_id_t thread_id_;
 #endif
@@ -334,7 +345,7 @@ private:
     Mutex mutex_;
     ThreadPool *thread_pool_;
     
-#ifdef __RJF_LINUX__
+#ifdef __RJF_HAS_PTHREAD__
     pthread_cond_t thread_cond_;
 #endif
 };
@@ -468,7 +479,7 @@ public:
     // 指定路径文件的类型
 	EFileType file_type(const std::string  &file_path, bool is_abs = false);
     // 创建文件或者是目录
-	int create(const std::string &path, EFileType type, bool is_abs = false, uint mode = DEFAULT_DIR_RIGHT);
+	int create(const std::string &path, EFileType type, bool is_abs = false, unsigned int mode = DEFAULT_DIR_RIGHT);
     // 删除文件或目录
 	int remove(const std::string &path, bool is_abs = false);
     // 重命名文件或目录
@@ -490,7 +501,11 @@ private:
 
 /////////////////////////////// 文件流 ////////////////////////////////////////////////////
 // 修改一下成功返回0，失败返回非0
+#ifdef __RJF_WINDOWS__
+#define DEFAULT_OPEN_FLAG   (O_RDWR | O_BINARY)
+#else
 #define DEFAULT_OPEN_FLAG   O_RDWR
+#endif
 #define DEFAULT_FILE_RIGHT  S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH
 
 class File : public basic::Logger {
@@ -554,6 +569,13 @@ private:
 
 
 /////////////////////////////// 网络套接字 /////////////////////////////////////////////////
+// 平台无关的 socket 句柄：POSIX 为 int，Windows 为 SOCKET 的实际宽度
+#ifdef __RJF_WINDOWS__
+typedef std::intptr_t socket_handle_t;
+#else
+typedef int socket_handle_t;
+#endif
+
 // IPv4: 只支持TCP
 class SocketTCP : public basic::Logger {
 public:
@@ -562,7 +584,7 @@ public:
     virtual ~SocketTCP();
 
     // 设置不是由本类所创建的套接字
-    int set_socket(int clisock, struct sockaddr_in *cliaddr = nullptr, socklen_t *addrlen = nullptr);
+    int set_socket(socket_handle_t clisock, struct sockaddr_in *cliaddr = nullptr, socklen_t *addrlen = nullptr);
     // ip,port可以是本地的用于创建服务端程序，也可以是客户端连接到服务端IP和端口
     int create_socket(std::string ip, uint16_t port);
 
@@ -574,7 +596,7 @@ public:
     // clisock: 返回的客户端socket
     // cliaddr: 返回的客户端IP信息
     // addrlen: 设置cliaddr 结构的大小
-    int accept(int &clisock, struct sockaddr *cliaddr = nullptr, socklen_t *addrlen = nullptr);
+    int accept(socket_handle_t &clisock, struct sockaddr *cliaddr = nullptr, socklen_t *addrlen = nullptr);
     ssize_t recv(basic::ByteBuffer &buff, int flags = 0);
     ssize_t send(basic::ByteBuffer &buff, int flags = 0);
 
@@ -585,7 +607,7 @@ public:
     int set_reuse_addr(void);
     
     // 获取socket信息
-    int get_socket(void);
+    socket_handle_t get_socket(void);
     int get_ip_info(std::string &ip, uint16_t &port);
     std::string get_ip_info(void);
     bool get_socket_state(void) const;
@@ -614,7 +636,8 @@ private:
 
 private:
     bool is_enable_;
-    int socket_;
+    bool nonblocking_;
+    socket_handle_t socket_;
 
     uint16_t port_;
     std::string ip_;

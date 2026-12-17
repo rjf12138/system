@@ -34,6 +34,78 @@ system/
 `data_structure` 头文件不再随 system 包复制，而是通过 manifest 依赖自动安装；
 TerminalWindow 已注释，system 不再依赖 ncurses，包内也不携带 ncurses 库。
 
+## MinGW（Windows x64）构建
+
+使用 MinGW-w64 交叉编译（当前只产出静态库和冒烟测试，尚未发布 Windows .pm）：
+
+```bash
+# 1. 先编译 basic 的 MinGW 静态库
+cd ../basic
+./pack/build_mingw.sh release   # 或 debug
+
+# 2. 编译 system 静态库 + Windows 冒烟测试
+cd ../system
+./pack/build_mingw.sh release   # 或 debug
+```
+
+产物：
+
+```text
+../basic/output/mingw/<mode>/lib/libbasic.a
+output/mingw/<mode>/lib/libsystem.a
+output/mingw/<mode>/bin/mingw_smoke_test.exe
+```
+
+说明：
+
+- 交叉编译器：`x86_64-w64-mingw32-g++` / `x86_64-w64-mingw32-ar`
+- `mingw_smoke_test.exe` 覆盖 Time/SystemInfo/Mutex/ThreadPool/File/Directory/Socket
+- 当前环境没有 Windows 运行时，冒烟程序只验证了编译/链接；实际运行需 Windows 机器或 CI
+- Windows 路径编码目前走 MinGW 的 ANSI CRT，中文/非 ANSI 路径需要后续切换宽字符 API
+
+## 通过 pm 交叉编译（推荐）
+
+项目已在 `.pmconfig/config.json` 声明 `platforms: ["linux-amd64", "windows-amd64"]`，
+`pm` 会自动生成 Multi-Platform 目录布局并探测 MinGW-w64 工具链：
+
+```bash
+# 先准备 Windows 平台的 basic 静态库（当前由 build_mingw.sh 生成后拷贝）
+cd ../basic
+./pack/build_mingw.sh debug
+./pack/build_mingw.sh release
+cd ../system
+mkdir -p lib/windows-amd64/debug lib/windows-amd64/release
+cp ../basic/output/mingw/debug/lib/libbasic.a   lib/windows-amd64/debug/
+cp ../basic/output/mingw/release/lib/libbasic.a lib/windows-amd64/release/
+
+# Windows 交叉编译（debug/release）
+pm build system --platform windows-amd64
+pm build system -t release --platform windows-amd64
+
+# 宿主机 Linux 构建
+pm build system
+```
+
+产物：
+
+```text
+output/windows-amd64/<mode>/bin/*.exe
+output/windows-amd64/<mode>/lib/libsystem[d].a
+output/linux-amd64/<mode>/bin/*
+output/linux-amd64/<mode>/lib/libsystem[d].a
+```
+
+说明：
+
+- 依赖库按 `lib/<platform>/<mode>/` 查找（如 `lib/windows-amd64/release/libbasic.a`、
+  `lib/linux-amd64/release/libbasic.a`）。
+- Windows 链接所需的 `ws2_32` 在 `deps.libs` 中以生成器表达式
+  `$<$<BOOL:${WIN32}>:ws2_32>` 声明，Linux 构建时自动为空。
+- `pm build --platform windows-amd64` 输出的 PE 可执行文件默认动态依赖
+  `libgcc_s_seh-1.dll`、`libstdc++-6.dll`、`libwinpthread-1.dll`；如需单文件分发，
+  需在链接阶段追加 `-static`（当前 pm 配置未提供独立的 linker flags 字段）。
+- 当前环境只验证了编译/链接，未在 Windows 上运行产物。
+
 ## 其它项目依赖 system
 
 ```bash

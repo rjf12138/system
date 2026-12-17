@@ -1,6 +1,8 @@
 #include "system.h"
 #include "basic/process_control.h"
 
+#include "platform.h"
+
 namespace os {
 Directory::Directory(void)
 :dir_(nullptr)
@@ -39,24 +41,21 @@ Directory::change_program_running_dir(std::string &new_path)
 std::string 
 Directory::get_cur_executable_path(bool exec_file_path)
 {
-    char arr_tmp[2048] = {0};
-
-    ssize_t ret = ::readlink("/proc/self/exe", arr_tmp, sizeof(arr_tmp) - 1);
-    if (ret < 0) {
-        LOG_GLOBAL_ERROR("readlink: %s", strerror(errno));
+    std::string exec_path = platform::executable_path();
+    if (exec_path.empty()) {
+        LOG_GLOBAL_ERROR("get executable path failed");
         return "";
     }
-    arr_tmp[ret] = '\0';
 
     if (exec_file_path == false) { // 返回可执行文件所在目录路径
-        char *dir_path = strrchr(arr_tmp, '/'); // strrchr判断'/'最后一次出现位置，表示返回可执行文件所在目录
-        if (dir_path == nullptr) {
-            LOG_GLOBAL_ERROR("exec_dir_path: %s", arr_tmp);
+        std::string::size_type pos = exec_path.find_last_of("/\\");
+        if (pos == std::string::npos) {
+            LOG_GLOBAL_ERROR("exec_dir_path: %s", exec_path.c_str());
             return "";
         }
-        *(dir_path + 1) = '\0';
+        return exec_path.substr(0, pos + 1);
     }
-    return std::string(arr_tmp);
+    return exec_path;
 }
 
 std::string 
@@ -80,7 +79,7 @@ Directory::get_curr_dir_name(void)
 		return "/";
 	}
 
-	std::string::size_type pos = dir_path_.find_last_of('/');
+	std::string::size_type pos = dir_path_.find_last_of("/\\");
 	if (pos == std::string::npos) {
 		return dir_path_;
 	}
@@ -103,15 +102,14 @@ Directory::open_dir(const std::string &path)
     }
 
     // 获取目录绝对路径
-    char resolved_path[PATH_MAX] = {0};
-    char *dir_path_ptr = ::realpath(path.c_str(), resolved_path);
-    if (dir_path_ptr == nullptr) {
+    std::string resolved_path = platform::realpath(path);
+    if (resolved_path.empty()) {
         LOG_ERROR("realpath: %s\n", strerror(errno));
         dir_path_.clear();
         return -1;
     }
 
-    dir_path_ = dir_path_ptr;
+    dir_path_ = resolved_path;
     dir_ = ::opendir(dir_path_.c_str());
     if (dir_ == nullptr) {
         LOG_ERROR("opendir: %s\n", strerror(errno));
@@ -140,32 +138,13 @@ Directory::file_list(bool ret_default_dir)
 			continue;
 		}
 
-		EFileType type = EFileType_Unknown;
-		if (dir_ptr->d_type == DT_REG) {
-			type = EFileType_File;
-		} else if (dir_ptr->d_type == DT_LNK) {
-			type = EFileType_Link;
-		} else if (dir_ptr->d_type == DT_DIR) {
-			type = EFileType_Dir;
-		} else if (dir_ptr->d_type == DT_UNKNOWN) {
-			// 部分文件系统不返回 d_type，需要 lstat 兜底
-			struct stat file_info;
-			std::string abs_path = get_abs_path(name);
-			if (::lstat(abs_path.c_str(), &file_info) == 0) {
-				if (S_ISREG(file_info.st_mode)) {
-					type = EFileType_File;
-				} else if (S_ISLNK(file_info.st_mode)) {
-					type = EFileType_Link;
-				} else if (S_ISDIR(file_info.st_mode)) {
-					type = EFileType_Dir;
-				}
-			}
-		}
+		std::string abs_path = get_abs_path(name);
+		EFileType type = platform::file_type(abs_path);
 
 		SFileType file;
 		file.name = name;
 		file.type = type;
-		file.abs_path_ = get_abs_path(name);
+		file.abs_path_ = abs_path;
 		files[name] = file;
 	}
 
@@ -205,26 +184,15 @@ Directory::file_type(const std::string  &file_path, bool is_abs)
 		abs_path = get_abs_path(file_path);
 	}
 
-	struct stat file_info;
-    // 使用 lstat，避免把符号链接误判成它指向的目标类型
-    int ret = ::lstat(abs_path.c_str(), &file_info);
-    if (ret == -1) {
-		LOG_ERROR("lstat: %s", strerror(errno));
-		return EFileType_Unknown;
+	EFileType type = platform::file_type(abs_path);
+	if (type == EFileType_Unknown) {
+		LOG_ERROR("get file type failed: %s", abs_path.c_str());
 	}
-
-	if (S_ISDIR(file_info.st_mode)) {
-		return EFileType_Dir;
-	} else if (S_ISLNK(file_info.st_mode)) {
-		return EFileType_Link;
-	} else if (S_ISREG(file_info.st_mode)) {
-		return EFileType_File;
-	}
-	return EFileType_Unknown;
+	return type;
 }
 
 int 
-Directory::create(const std::string &path, EFileType type, bool is_abs, uint mode)
+Directory::create(const std::string &path, EFileType type, bool is_abs, unsigned int mode)
 {
 	std::string abs_path = path;
 	if (is_abs == false && dir_ == nullptr) {
@@ -237,7 +205,7 @@ Directory::create(const std::string &path, EFileType type, bool is_abs, uint mod
 	switch (type)
 	{
 		case EFileType_Dir: {
-			if (::mkdir(abs_path.c_str(), mode) == -1) {
+			if (platform::mkdir(abs_path, mode) == -1) {
 				LOG_ERROR("mkdir[%s]: %s\n", abs_path.c_str(), strerror(errno));
 				return -1;
 			}
@@ -276,7 +244,7 @@ Directory::remove(const std::string &path, bool is_abs)
 	}
 
 	struct stat file_info;
-	if (::lstat(abs_path.c_str(), &file_info) == -1) {
+	if (platform::lstat(abs_path, &file_info) == -1) {
 		if (errno == ENOENT) {
 			return 0;
 		}
@@ -284,24 +252,27 @@ Directory::remove(const std::string &path, bool is_abs)
 		return -1;
 	}
 
-	if (S_ISREG(file_info.st_mode) || S_ISLNK(file_info.st_mode)) {
+	EFileType type = platform::file_type(abs_path);
+	if (type == EFileType_File || type == EFileType_Link) {
 		if (::remove(abs_path.c_str()) < 0) { // 系统调用删除文件/符号链接
 			LOG_ERROR("remove[%s]: %s", abs_path.c_str(), strerror(errno));
 			return -1;
 		}
-	} else if (S_ISDIR(file_info.st_mode)) {
-		Directory dir;
-		if (dir.open_dir(abs_path) < 0) {
-			return -1;
-		}
-
-		// file_list 默认不返回 . 和 ..
-		std::map<std::string, SFileType> files_list = dir.file_list();
-		for (auto iter = files_list.begin(); iter != files_list.end(); ++iter) {
-			if (dir.remove(iter->first) < 0) {
+	} else if (type == EFileType_Dir) {
+		{
+			Directory dir;
+			if (dir.open_dir(abs_path) < 0) {
 				return -1;
 			}
-		}
+
+			// file_list 默认不返回 . 和 ..
+			std::map<std::string, SFileType> files_list = dir.file_list();
+			for (auto iter = files_list.begin(); iter != files_list.end(); ++iter) {
+				if (dir.remove(iter->first) < 0) {
+					return -1;
+				}
+			}
+		} // 先关闭目录句柄，Windows 下才能删除目录
 
 		if (::rmdir(abs_path.c_str()) < 0) {
 			LOG_ERROR("rmdir[%s]: %s", abs_path.c_str(), strerror(errno));
@@ -363,7 +334,7 @@ Directory::copy(const std::string &des_path)
 	std::string dest_dir_path = dest_parent + "/" + dir_name;
 
 	struct stat dest_info;
-	if (::lstat(dest_dir_path.c_str(), &dest_info) == 0) {
+	if (platform::lstat(dest_dir_path, &dest_info) == 0) {
 		LOG_ERROR("destination already exists[%s]", dest_dir_path.c_str());
 		return -1;
 	} else if (errno != ENOENT) {
@@ -371,7 +342,7 @@ Directory::copy(const std::string &des_path)
 		return -1;
 	}
 
-	if (::mkdir(dest_dir_path.c_str(), DEFAULT_DIR_RIGHT) < 0) {
+	if (platform::mkdir(dest_dir_path, DEFAULT_DIR_RIGHT) < 0) {
 		LOG_ERROR("mkdir[%s]: %s", dest_dir_path.c_str(), strerror(errno));
 		return -1;
 	}
@@ -401,13 +372,13 @@ Directory::copy(const std::string &des_path)
 			}
 		} else if (type == EFileType_Link) {
 			char link_target[PATH_MAX] = {0};
-			ssize_t link_len = ::readlink(src_path.c_str(), link_target, sizeof(link_target) - 1);
+			ssize_t link_len = platform::readlink(src_path, link_target, sizeof(link_target) - 1);
 			if (link_len < 0) {
 				LOG_ERROR("readlink[%s]: %s", src_path.c_str(), strerror(errno));
 				return -1;
 			}
 			link_target[link_len] = '\0';
-			if (::symlink(link_target, dst_path.c_str()) < 0) {
+			if (platform::symlink(link_target, dst_path) < 0) {
 				LOG_ERROR("symlink[%s]: %s", dst_path.c_str(), strerror(errno));
 				return -1;
 			}
@@ -451,7 +422,7 @@ Directory::move(const std::string &des_path)
 	std::string dest_dir_path = dest_parent + "/" + dir_name;
 
 	struct stat dest_info;
-	if (::lstat(dest_dir_path.c_str(), &dest_info) == 0) {
+	if (platform::lstat(dest_dir_path, &dest_info) == 0) {
 		LOG_ERROR("destination already exists[%s]", dest_dir_path.c_str());
 		return -1;
 	}

@@ -40,7 +40,7 @@ int main(void)
                 cli = nullptr;
                 continue;
             }
-            write_file.write_file_fmt("create: %d\n", cli->get_socket());
+            write_file.write_file_fmt("create: %lld\n", static_cast<long long>(cli->get_socket()));
             pool.add_task(task);
         }
         if (j == 50) {
@@ -82,7 +82,7 @@ void *echo_handler(void *arg)
     string cli_ip;
     uint16_t cli_port;
     cli_info->get_ip_info(cli_ip, cli_port);
-    write_file.write_file_fmt("connect: %d\n", cli_info->get_socket());
+    write_file.write_file_fmt("connect: %lld\n", static_cast<long long>(cli_info->get_socket()));
     if (cli_info->connect() != 0) {
         LOG_GLOBAL_ERROR("Client: %s:%d sockeid: %d connect failed!", cli_ip.c_str(), cli_port, cli_info->get_socket());
         goto end;
